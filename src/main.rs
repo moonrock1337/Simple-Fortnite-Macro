@@ -339,6 +339,9 @@ mod app {
         spam_trigger: ControlEditor,
         spam_output: ControlEditor,
         spam_cps: u32,
+        spam2_trigger: ControlEditor,
+        spam2_output: ControlEditor,
+        spam2_cps: u32,
     }
 
     struct MacroApp {
@@ -351,6 +354,10 @@ mod app {
         spam_output: ControlEditor,
         spam_cps: u32,
         spam_session: Option<MacroSession>,
+        spam2_trigger: ControlEditor,
+        spam2_output: ControlEditor,
+        spam2_cps: u32,
+        spam2_session: Option<MacroSession>,
         saved_settings: SavedSettings,
         status: String,
         error: String,
@@ -366,6 +373,9 @@ mod app {
                 spam_trigger: ControlEditor::keyboard(VK_F7 as u16),
                 spam_output: ControlEditor::keyboard(VK_SPACE as u16),
                 spam_cps: 10,
+                spam2_trigger: ControlEditor::keyboard(VK_F8 as u16),
+                spam2_output: ControlEditor::keyboard(VK_SPACE as u16),
+                spam2_cps: 10,
             };
             let settings = load_settings().unwrap_or_else(|| defaults.clone());
             Self {
@@ -378,6 +388,10 @@ mod app {
                 spam_output: settings.spam_output.clone(),
                 spam_cps: settings.spam_cps,
                 spam_session: None,
+                spam2_trigger: settings.spam2_trigger.clone(),
+                spam2_output: settings.spam2_output.clone(),
+                spam2_cps: settings.spam2_cps,
+                spam2_session: None,
                 saved_settings: settings,
                 status: "Ready to start".to_owned(),
                 error: String::new(),
@@ -463,6 +477,44 @@ mod app {
             self.error.clear();
         }
 
+        fn start_spam2(&mut self) {
+            let trigger = match self.spam2_trigger.control("the second spam trigger") {
+                Ok(value) => value,
+                Err(error) => {
+                    self.error = error;
+                    return;
+                }
+            };
+            let output = match self.spam2_output.control("the second spam output") {
+                Ok(value) => value,
+                Err(error) => {
+                    self.error = error;
+                    return;
+                }
+            };
+
+            self.error.clear();
+            match start_runtime(RuntimeConfig::Spam(SpamConfig {
+                trigger,
+                output,
+                cps: self.spam2_cps.clamp(1, 1000),
+            })) {
+                Ok(session) => {
+                    self.spam2_session = Some(session);
+                    self.status = "Spam macro 2 started. Press F12 to stop.".to_owned();
+                }
+                Err(error) => self.error = error,
+            }
+        }
+
+        fn stop_spam2(&mut self) {
+            if let Some(mut session) = self.spam2_session.take() {
+                session.stop();
+            }
+            self.status = "Spam macro 2 stopped".to_owned();
+            self.error.clear();
+        }
+
         fn current_settings(&self) -> SavedSettings {
             SavedSettings {
                 trigger: self.trigger.clone(),
@@ -472,6 +524,9 @@ mod app {
                 spam_trigger: self.spam_trigger.clone(),
                 spam_output: self.spam_output.clone(),
                 spam_cps: self.spam_cps,
+                spam2_trigger: self.spam2_trigger.clone(),
+                spam2_output: self.spam2_output.clone(),
+                spam2_cps: self.spam2_cps,
             }
         }
 
@@ -543,9 +598,17 @@ mod app {
             {
                 self.stop_spam();
             }
+            if self
+                .spam2_session
+                .as_ref()
+                .is_some_and(|session| session.runtime.finished.load(Ordering::Acquire))
+            {
+                self.stop_spam2();
+            }
 
             let running = self.session.is_some();
             let spam_running = self.spam_session.is_some();
+            let spam2_running = self.spam2_session.is_some();
 
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.heading("Moonrock Fortnite Macros");
@@ -589,6 +652,40 @@ mod app {
                     }
                     if ui.add_enabled(running, egui::Button::new("Stop")).clicked() {
                         self.stop_macro();
+                    }
+                });
+
+                ui.add_space(12.0);
+                ui.separator();
+                ui.heading("Spam macro 2");
+                ui.label("Independent spam macro with its own trigger, output and CPS");
+                ui.add_space(6.0);
+                self.spam2_trigger
+                    .ui(ui, "Spam 2 trigger", "spam2_trigger", spam2_running);
+                ui.add_space(6.0);
+                self.spam2_output
+                    .ui(ui, "Spam 2 output", "spam2_output", spam2_running);
+                ui.horizontal(|ui| {
+                    ui.label("CPS:");
+                    ui.add_enabled(
+                        !spam2_running,
+                        egui::DragValue::new(&mut self.spam2_cps)
+                            .range(1..=1000)
+                            .suffix(" presses/s"),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!spam2_running, egui::Button::new("Start spam 2"))
+                        .clicked()
+                    {
+                        self.start_spam2();
+                    }
+                    if ui
+                        .add_enabled(spam2_running, egui::Button::new("Stop spam 2"))
+                        .clicked()
+                    {
+                        self.stop_spam2();
                     }
                 });
 
