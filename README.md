@@ -2,7 +2,7 @@
 
 A Windows desktop app for keyboard and mouse macros. Set up a delayed hold and two independent repeat macros, then control them from the Slint interface or with one global shortcut.
 
-[**Download the latest release**](https://github.com/WaHimp1337/Simple-Fortnite-Macro/releases/latest) • [Release history](https://github.com/WaHimp1337/Simple-Fortnite-Macro/releases)
+[**Download the latest release**](https://github.com/moonrock1337/Simple-Fortnite-Macro/releases/latest) • [Release history](https://github.com/moonrock1337/Simple-Fortnite-Macro/releases)
 
 ## Install on Windows
 
