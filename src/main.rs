@@ -7,20 +7,20 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
-    use std::fmt;
+    slint::include_modules!();
+    use slint::ComponentHandle;
     use std::io;
     use std::mem::{size_of, zeroed};
     use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::mpsc::{Sender, channel};
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+    use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex, OnceLock};
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    use eframe::egui;
     use serde::{Deserialize, Serialize};
     use winapi::shared::minwindef::{DWORD, LPARAM, LRESULT, UINT, WPARAM};
-    use winapi::shared::windef::HHOOK;
+
     use winapi::um::processthreadsapi::GetCurrentThreadId;
     use winapi::um::winuser::{
         CallNextHookEx, GetMessageW, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KBDLLHOOKSTRUCT,
@@ -35,6 +35,10 @@ mod app {
         WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT,
         WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
         XBUTTON1, XBUTTON2,
+    };
+    use winapi::um::winuser::{
+        GetForegroundWindow, GetMessageExtraInfo, GetWindowThreadProcessId, MSG, PM_REMOVE,
+        WH_GETMESSAGE, WM_NULL,
     };
 
     const HC_ACTION: i32 = 0;
@@ -123,11 +127,11 @@ mod app {
     impl MouseButton {
         fn label(self) -> &'static str {
             match self {
-                Self::Left => "Left mouse button",
-                Self::Right => "Right mouse button",
-                Self::Middle => "Middle mouse button",
-                Self::X1 => "Mouse button X1",
-                Self::X2 => "Mouse button X2",
+                Self::Left => "LMB",
+                Self::Right => "RMB",
+                Self::Middle => "MMB",
+                Self::X1 => "X1",
+                Self::X2 => "X2",
             }
         }
 
@@ -157,15 +161,6 @@ mod app {
     enum Control {
         Key(u16),
         Mouse(MouseButton),
-    }
-
-    impl fmt::Display for Control {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            match self {
-                Self::Key(vk) => write!(f, "key {} (VK 0x{vk:02X})", key_name(*vk)),
-                Self::Mouse(button) => write!(f, "mouse: {}", button.label()),
-            }
-        }
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -200,32 +195,7 @@ mod app {
         config: RuntimeConfig,
         state: Mutex<RuntimeState>,
         stop: AtomicBool,
-        finished: AtomicBool,
-        hook_thread_id: AtomicU32,
     }
-
-    struct MacroSession {
-        runtime: Arc<Runtime>,
-        thread: Option<JoinHandle<Result<(), String>>>,
-    }
-
-    impl MacroSession {
-        fn stop(&mut self) {
-            request_stop(&self.runtime);
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
-            }
-        }
-    }
-
-    impl Drop for MacroSession {
-        fn drop(&mut self) {
-            self.stop();
-        }
-    }
-
-    static RUNTIME: OnceLock<Mutex<Vec<Arc<Runtime>>>> = OnceLock::new();
-
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
     enum ControlKind {
         Keyboard,
@@ -258,79 +228,9 @@ mod app {
                 ControlKind::Mouse => Ok(Control::Mouse(self.mouse)),
             }
         }
-
-        fn ui(&mut self, ui: &mut egui::Ui, title: &str, id: &str, disabled: bool) {
-            ui.group(|ui| {
-                ui.label(egui::RichText::new(title).strong());
-
-                ui.add_enabled_ui(!disabled, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.kind, ControlKind::Keyboard, "Keyboard");
-                        ui.radio_value(&mut self.kind, ControlKind::Mouse, "Mouse");
-                    });
-
-                    match self.kind {
-                        ControlKind::Keyboard => {
-                            let previous_key = self.key;
-                            egui::ComboBox::from_id_salt(format!("{id}_common_key"))
-                                .selected_text(format!(
-                                    "{} (VK 0x{:02X})",
-                                    key_name(self.key),
-                                    self.key
-                                ))
-                                .show_ui(ui, |ui| {
-                                    for &key in COMMON_KEY_VALUES {
-                                        ui.selectable_value(
-                                            &mut self.key,
-                                            key,
-                                            format!("{} (VK 0x{key:02X})", key_name(key)),
-                                        );
-                                    }
-                                });
-                            if self.key != previous_key {
-                                self.key_input = format!("0x{:02X}", self.key);
-                            }
-
-                            ui.horizontal(|ui| {
-                                ui.label("Key name or VK code:");
-                                let response = ui.add(
-                                    egui::TextEdit::singleline(&mut self.key_input)
-                                        .desired_width(110.0)
-                                        .hint_text("F6 or 0x75"),
-                                );
-                                if response.changed() {
-                                    if let Some(key) = parse_key(&self.key_input) {
-                                        self.key = key;
-                                    }
-                                }
-                            });
-                        }
-                        ControlKind::Mouse => {
-                            egui::ComboBox::from_id_salt(format!("{id}_mouse"))
-                                .selected_text(self.mouse.label())
-                                .show_ui(ui, |ui| {
-                                    for button in [
-                                        MouseButton::Left,
-                                        MouseButton::Right,
-                                        MouseButton::Middle,
-                                        MouseButton::X1,
-                                        MouseButton::X2,
-                                    ] {
-                                        ui.selectable_value(
-                                            &mut self.mouse,
-                                            button,
-                                            button.label(),
-                                        );
-                                    }
-                                });
-                        }
-                    }
-                });
-            });
-        }
     }
-
     #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
     struct SavedSettings {
         trigger: ControlEditor,
         output: ControlEditor,
@@ -342,30 +242,13 @@ mod app {
         spam2_trigger: ControlEditor,
         spam2_output: ControlEditor,
         spam2_cps: u32,
+        #[serde(alias = "stop_key")]
+        toggle_key: u16,
     }
-
-    struct MacroApp {
-        trigger: ControlEditor,
-        output: ControlEditor,
-        press_delay_ms: u64,
-        release_delay_ms: u64,
-        session: Option<MacroSession>,
-        spam_trigger: ControlEditor,
-        spam_output: ControlEditor,
-        spam_cps: u32,
-        spam_session: Option<MacroSession>,
-        spam2_trigger: ControlEditor,
-        spam2_output: ControlEditor,
-        spam2_cps: u32,
-        spam2_session: Option<MacroSession>,
-        saved_settings: SavedSettings,
-        status: String,
-        error: String,
-    }
-
-    impl Default for MacroApp {
+    impl Default for SavedSettings {
         fn default() -> Self {
-            let defaults = SavedSettings {
+            Self {
+                toggle_key: VK_F12 as u16,
                 trigger: ControlEditor::keyboard(VK_F6 as u16),
                 output: ControlEditor::keyboard(VK_SPACE as u16),
                 press_delay_ms: 50,
@@ -376,175 +259,9 @@ mod app {
                 spam2_trigger: ControlEditor::keyboard(VK_F8 as u16),
                 spam2_output: ControlEditor::keyboard(VK_SPACE as u16),
                 spam2_cps: 10,
-            };
-            let settings = load_settings().unwrap_or_else(|| defaults.clone());
-            Self {
-                trigger: settings.trigger.clone(),
-                output: settings.output.clone(),
-                press_delay_ms: settings.press_delay_ms,
-                release_delay_ms: settings.release_delay_ms,
-                session: None,
-                spam_trigger: settings.spam_trigger.clone(),
-                spam_output: settings.spam_output.clone(),
-                spam_cps: settings.spam_cps,
-                spam_session: None,
-                spam2_trigger: settings.spam2_trigger.clone(),
-                spam2_output: settings.spam2_output.clone(),
-                spam2_cps: settings.spam2_cps,
-                spam2_session: None,
-                saved_settings: settings,
-                status: "Ready to start".to_owned(),
-                error: String::new(),
             }
         }
     }
-
-    impl MacroApp {
-        fn start_macro(&mut self) {
-            let trigger = match self.trigger.control("the first button") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-            let output = match self.output.control("the second button") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-
-            self.error.clear();
-            match start_runtime(RuntimeConfig::Hold(Config {
-                trigger,
-                output,
-                press_delay_ms: self.press_delay_ms,
-                release_delay_ms: self.release_delay_ms,
-            })) {
-                Ok(session) => {
-                    self.session = Some(session);
-                    self.status = "Macro started. Press F12 to stop.".to_owned();
-                }
-                Err(error) => self.error = error,
-            }
-        }
-
-        fn start_spam(&mut self) {
-            let trigger = match self.spam_trigger.control("the spam trigger") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-            let output = match self.spam_output.control("the spam output") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-
-            self.error.clear();
-            match start_runtime(RuntimeConfig::Spam(SpamConfig {
-                trigger,
-                output,
-                cps: self.spam_cps.clamp(1, 1000),
-            })) {
-                Ok(session) => {
-                    self.spam_session = Some(session);
-                    self.status = "Spam macro started. Press F12 to stop.".to_owned();
-                }
-                Err(error) => self.error = error,
-            }
-        }
-
-        fn stop_macro(&mut self) {
-            if let Some(mut session) = self.session.take() {
-                session.stop();
-            }
-            self.status = "Macro stopped".to_owned();
-            self.error.clear();
-        }
-
-        fn stop_spam(&mut self) {
-            if let Some(mut session) = self.spam_session.take() {
-                session.stop();
-            }
-            self.status = "Spam macro stopped".to_owned();
-            self.error.clear();
-        }
-
-        fn start_spam2(&mut self) {
-            let trigger = match self.spam2_trigger.control("the second spam trigger") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-            let output = match self.spam2_output.control("the second spam output") {
-                Ok(value) => value,
-                Err(error) => {
-                    self.error = error;
-                    return;
-                }
-            };
-
-            self.error.clear();
-            match start_runtime(RuntimeConfig::Spam(SpamConfig {
-                trigger,
-                output,
-                cps: self.spam2_cps.clamp(1, 1000),
-            })) {
-                Ok(session) => {
-                    self.spam2_session = Some(session);
-                    self.status = "Spam macro 2 started. Press F12 to stop.".to_owned();
-                }
-                Err(error) => self.error = error,
-            }
-        }
-
-        fn stop_spam2(&mut self) {
-            if let Some(mut session) = self.spam2_session.take() {
-                session.stop();
-            }
-            self.status = "Spam macro 2 stopped".to_owned();
-            self.error.clear();
-        }
-
-        fn current_settings(&self) -> SavedSettings {
-            SavedSettings {
-                trigger: self.trigger.clone(),
-                output: self.output.clone(),
-                press_delay_ms: self.press_delay_ms,
-                release_delay_ms: self.release_delay_ms,
-                spam_trigger: self.spam_trigger.clone(),
-                spam_output: self.spam_output.clone(),
-                spam_cps: self.spam_cps,
-                spam2_trigger: self.spam2_trigger.clone(),
-                spam2_output: self.spam2_output.clone(),
-                spam2_cps: self.spam2_cps,
-            }
-        }
-
-        fn save_if_changed(&mut self) {
-            let settings = self.current_settings();
-            if settings != self.saved_settings {
-                save_settings(&settings);
-                self.saved_settings = settings;
-            }
-        }
-    }
-
-    impl Drop for MacroApp {
-        fn drop(&mut self) {
-            self.save_if_changed();
-        }
-    }
-
     fn settings_path() -> Option<std::path::PathBuf> {
         if let Some(app_data) = std::env::var_os("APPDATA") {
             let directory = std::path::PathBuf::from(app_data).join("Moonrock Fortnite Macros");
@@ -573,350 +290,281 @@ mod app {
         serde_json::from_str(&data).ok()
     }
 
-    fn save_settings(settings: &SavedSettings) {
-        let Some(path) = settings_path() else {
-            return;
-        };
-        if let Ok(data) = serde_json::to_string_pretty(settings) {
-            let _ = std::fs::write(path, data);
+    const MOUSE_BUTTONS: [MouseButton; 5] = [
+        MouseButton::Left,
+        MouseButton::Right,
+        MouseButton::Middle,
+        MouseButton::X1,
+        MouseButton::X2,
+    ];
+
+    impl SavedSettings {
+        fn controls(&self) -> [&ControlEditor; 6] {
+            [
+                &self.trigger,
+                &self.output,
+                &self.spam_trigger,
+                &self.spam_output,
+                &self.spam2_trigger,
+                &self.spam2_output,
+            ]
         }
-    }
 
-    impl eframe::App for MacroApp {
-        fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-            if self
-                .session
-                .as_ref()
-                .is_some_and(|session| session.runtime.finished.load(Ordering::Acquire))
-            {
-                self.stop_macro();
+        fn config(&self, index: usize) -> Result<RuntimeConfig, String> {
+            let controls = self.controls();
+            let trigger = controls[index * 2].control("trigger")?;
+            let output = controls[index * 2 + 1].control("output")?;
+            if index == 0 {
+                Ok(RuntimeConfig::Hold(Config {
+                    trigger,
+                    output,
+                    press_delay_ms: self.press_delay_ms,
+                    release_delay_ms: self.release_delay_ms,
+                }))
+            } else {
+                Ok(RuntimeConfig::Spam(SpamConfig {
+                    trigger,
+                    output,
+                    cps: if index == 1 {
+                        self.spam_cps
+                    } else {
+                        self.spam2_cps
+                    },
+                }))
             }
-            if self
-                .spam_session
-                .as_ref()
-                .is_some_and(|session| session.runtime.finished.load(Ordering::Acquire))
-            {
-                self.stop_spam();
-            }
-            if self
-                .spam2_session
-                .as_ref()
-                .is_some_and(|session| session.runtime.finished.load(Ordering::Acquire))
-            {
-                self.stop_spam2();
-            }
+        }
 
-            let running = self.session.is_some();
-            let spam_running = self.spam_session.is_some();
-            let spam2_running = self.spam2_session.is_some();
-
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.heading("Moonrock Fortnite Macros");
-                ui.label("Global delayed key or mouse button macro");
-                ui.add_space(8.0);
-
-                self.trigger.ui(ui, "Trigger button", "trigger", running);
-                ui.add_space(8.0);
-                self.output.ui(ui, "Output button", "output", running);
-                ui.add_space(8.0);
-
-                ui.group(|ui| {
-                    ui.label(egui::RichText::new("Delays").strong());
-                    ui.horizontal(|ui| {
-                        ui.label("Before pressing:");
-                        ui.add_enabled(
-                            !running,
-                            egui::DragValue::new(&mut self.press_delay_ms)
-                                .range(0..=60_000)
-                                .suffix(" ms"),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Before releasing:");
-                        ui.add_enabled(
-                            !running,
-                            egui::DragValue::new(&mut self.release_delay_ms)
-                                .range(0..=60_000)
-                                .suffix(" ms"),
-                        );
-                    });
-                });
-
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!running, egui::Button::new("Start"))
-                        .clicked()
-                    {
-                        self.start_macro();
-                    }
-                    if ui.add_enabled(running, egui::Button::new("Stop")).clicked() {
-                        self.stop_macro();
-                    }
-                });
-
-                ui.add_space(12.0);
-                ui.separator();
-                ui.heading("Spam macro 2");
-                ui.label("Independent spam macro with its own trigger, output and CPS");
-                ui.add_space(6.0);
-                self.spam2_trigger
-                    .ui(ui, "Spam 2 trigger", "spam2_trigger", spam2_running);
-                ui.add_space(6.0);
-                self.spam2_output
-                    .ui(ui, "Spam 2 output", "spam2_output", spam2_running);
-                ui.horizontal(|ui| {
-                    ui.label("CPS:");
-                    ui.add_enabled(
-                        !spam2_running,
-                        egui::DragValue::new(&mut self.spam2_cps)
-                            .range(1..=1000)
-                            .suffix(" presses/s"),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!spam2_running, egui::Button::new("Start spam 2"))
-                        .clicked()
-                    {
-                        self.start_spam2();
-                    }
-                    if ui
-                        .add_enabled(spam2_running, egui::Button::new("Stop spam 2"))
-                        .clicked()
-                    {
-                        self.stop_spam2();
-                    }
-                });
-
-                ui.add_space(12.0);
-                ui.separator();
-                ui.heading("Spam macro");
-                ui.label("Presses the selected button a specified number of times per second");
-                ui.add_space(6.0);
-                self.spam_trigger
-                    .ui(ui, "Spam trigger", "spam_trigger", spam_running);
-                ui.add_space(6.0);
-                self.spam_output
-                    .ui(ui, "Spam output", "spam_output", spam_running);
-                ui.horizontal(|ui| {
-                    ui.label("CPS:");
-                    ui.add_enabled(
-                        !spam_running,
-                        egui::DragValue::new(&mut self.spam_cps)
-                            .range(1..=1000)
-                            .suffix(" presses/s"),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!spam_running, egui::Button::new("Start spam"))
-                        .clicked()
-                    {
-                        self.start_spam();
-                    }
-                    if ui
-                        .add_enabled(spam_running, egui::Button::new("Stop spam"))
-                        .clicked()
-                    {
-                        self.stop_spam();
-                    }
-                });
-
-                ui.add_space(6.0);
-                if running {
-                    ui.colored_label(egui::Color32::from_rgb(40, 150, 70), &self.status);
-                } else {
-                    ui.label(&self.status);
+        fn choose(&mut self, slot: i32, name: &str) -> Result<(), String> {
+            let button = MOUSE_BUTTONS
+                .into_iter()
+                .find(|b| b.label().eq_ignore_ascii_case(name.trim()));
+            let editor = if let Some(mouse) = button {
+                if slot >= 6 {
+                    return Err("Choose a keyboard shortcut.".into());
                 }
-                if !self.error.is_empty() {
-                    ui.colored_label(egui::Color32::from_rgb(190, 45, 45), &self.error);
+                ControlEditor {
+                    kind: ControlKind::Mouse,
+                    mouse,
+                    ..ControlEditor::keyboard(VK_SPACE as u16)
                 }
+            } else {
+                let key = parse_key(name)
+                    .filter(|k| (8..=254).contains(k))
+                    .ok_or("Enter a key name or VK code such as 0x75.")?;
+                ControlEditor::keyboard(key)
+            };
+            let mut next = self.clone();
+            match slot {
+                0 => next.trigger = editor,
+                1 => next.output = editor,
+                2 => next.spam_trigger = editor,
+                3 => next.spam_output = editor,
+                4 => next.spam2_trigger = editor,
+                5 => next.spam2_output = editor,
+                6 => next.toggle_key = editor.key,
+                _ => return Err("Invalid selection".into()),
+            }
+            if !next.available_shortcut(next.toggle_key) {
+                return Err("Choose a hotkey that differs from all triggers.".into());
+            }
+            *self = next;
+            Ok(())
+        }
 
-                ui.add_space(8.0);
-                ui.small(
-                    "F12 stops the active macro. Closing the window safely releases held buttons.",
-                );
-            });
+        fn available_shortcut(&self, key: u16) -> bool {
+            (8..=254).contains(&key)
+                && self.controls().iter().step_by(2).all(|editor| {
+                    !matches!(editor.control("trigger"), Ok(Control::Key(k)) if overlaps(k, key))
+                })
+        }
 
-            ctx.request_repaint_after(Duration::from_millis(100));
-            self.save_if_changed();
+        fn sync(&self, ui: &MainWindow) {
+            let mut labels: Vec<slint::SharedString> = self
+                .controls()
+                .iter()
+                .map(|editor| match editor.control("key") {
+                    Ok(Control::Key(k)) => key_name(k).into(),
+                    Ok(Control::Mouse(button)) => button.label().into(),
+                    Err(_) => "Select".into(),
+                })
+                .collect();
+            labels.push(key_name(self.toggle_key).into());
+            ui.set_keys(slint::ModelRc::new(slint::VecModel::from(labels)));
+            ui.set_numbers(slint::ModelRc::new(slint::VecModel::from(vec![
+                self.press_delay_ms as i32,
+                self.release_delay_ms as i32,
+                self.spam_cps as i32,
+                self.spam2_cps as i32,
+            ])));
+            TOGGLE_KEY.store(self.toggle_key, Ordering::Release);
+        }
+
+        fn save(&self, ui: &MainWindow) {
+            self.sync(ui);
+            let result = settings_path()
+                .ok_or_else(|| io::Error::other("Settings folder unavailable"))
+                .and_then(|path| std::fs::write(path, serde_json::to_vec_pretty(self)?));
+            ui.set_error(
+                result
+                    .err()
+                    .map(|e| format!("Settings could not be saved: {e}"))
+                    .unwrap_or_default()
+                    .into(),
+            );
         }
     }
 
-    pub fn run() -> eframe::Result<()> {
-        let icon =
-            eframe::icon_data::from_png_bytes(include_bytes!("../assets/moonrock_smoke.png"))
-                .expect("failed to load application icon");
-        let options = eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_inner_size([560.0, 760.0])
-                .with_min_inner_size([500.0, 650.0])
-                .with_icon(icon)
-                .with_resizable(false),
-            ..Default::default()
-        };
-
-        eframe::run_native(
-            "Moonrock Fortnite Macros",
-            options,
-            Box::new(|_creation_context| Ok(Box::new(MacroApp::default()))),
-        )
+    fn overlaps(a: u16, b: u16) -> bool {
+        key_matches(a, b) || key_matches(b, a)
     }
 
-    fn start_runtime(config: RuntimeConfig) -> Result<MacroSession, String> {
-        let runtime = Arc::new(Runtime {
-            config,
-            state: Mutex::new(RuntimeState {
-                trigger_down: false,
-                output_down: false,
-                generation: 0,
-            }),
-            stop: AtomicBool::new(false),
-            finished: AtomicBool::new(false),
-            hook_thread_id: AtomicU32::new(0),
-        });
+    const ALL: i32 = 3;
+    static TOGGLE_KEY: AtomicU16 = AtomicU16::new(0);
+    static WINDOW: OnceLock<slint::Weak<MainWindow>> = OnceLock::new();
+    static SESSIONS: Mutex<[Option<Arc<Runtime>>; 3]> = Mutex::new([None, None, None]);
 
-        install_runtime(Arc::clone(&runtime))?;
-
-        let (ready_sender, ready_receiver) = channel();
-        let thread_runtime = Arc::clone(&runtime);
-        let hook_thread = thread::Builder::new()
-            .name("rust-macro-hooks".to_owned())
-            .spawn(move || run_hooks(thread_runtime, ready_sender))
-            .map_err(|error| {
-                clear_runtime(&runtime);
-                format!("could not start the hook thread: {error}")
-            })?;
-
-        match ready_receiver.recv() {
-            Ok(Ok(())) => Ok(MacroSession {
-                runtime,
-                thread: Some(hook_thread),
-            }),
-            Ok(Err(error)) => {
-                let _ = hook_thread.join();
-                Err(error)
-            }
-            Err(_) => {
-                let _ = hook_thread.join();
-                clear_runtime(&runtime);
-                Err("the hook thread exited before starting".to_owned())
-            }
-        }
+    fn current_runtimes() -> [Option<Arc<Runtime>>; 3] {
+        SESSIONS.lock().unwrap().clone()
     }
 
-    fn run_hooks(
-        runtime: Arc<Runtime>,
-        ready_sender: Sender<Result<(), String>>,
+    fn toggle(
+        settings: &SavedSettings,
+        mouse: &mut Option<HookThread>,
+        slot: i32,
+        start: bool,
     ) -> Result<(), String> {
-        runtime
-            .hook_thread_id
-            .store(unsafe { GetCurrentThreadId() }, Ordering::Release);
-
-        // Создаем очередь сообщений до установки хуков и до возврата в GUI.
-        let mut message: winapi::um::winuser::MSG = unsafe { zeroed() };
-        unsafe {
-            PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
-        }
-
-        let keyboard_hook: Option<HHOOK> = if matches!(runtime_trigger(&runtime), Control::Key(_)) {
-            let hook =
-                unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), null_mut(), 0) };
-            if hook.is_null() {
-                let error = format!(
-                    "could not install the keyboard hook: {}",
-                    io::Error::last_os_error()
-                );
-                clear_runtime(&runtime);
-                let _ = ready_sender.send(Err(error.clone()));
-                return Err(error);
+        let mut next = current_runtimes();
+        for (i, session) in next.iter_mut().enumerate() {
+            if slot != ALL && slot != i as i32 {
+                continue;
             }
-            Some(hook)
-        } else {
-            None
-        };
-
-        let mouse_hook: Option<HHOOK> = if matches!(runtime_trigger(&runtime), Control::Mouse(_)) {
-            let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), null_mut(), 0) };
-            if hook.is_null() {
-                if let Some(keyboard_hook) = keyboard_hook {
-                    unsafe {
-                        UnhookWindowsHookEx(keyboard_hook);
-                    }
+            if !start {
+                if let Some(runtime) = session.take() {
+                    runtime.stop.store(true, Ordering::Release);
+                    release_output(&runtime);
                 }
-                let error = format!(
-                    "could not install the mouse hook: {}",
-                    io::Error::last_os_error()
-                );
-                clear_runtime(&runtime);
-                let _ = ready_sender.send(Err(error.clone()));
-                return Err(error);
+            } else if session.is_none() {
+                *session = Some(Arc::new(Runtime {
+                    config: settings.config(i)?,
+                    state: Mutex::new(RuntimeState {
+                        trigger_down: false,
+                        output_down: false,
+                        generation: 0,
+                    }),
+                    stop: AtomicBool::new(false),
+                }));
             }
-            Some(hook)
-        } else {
-            None
+        }
+        let needs_mouse = next
+            .iter()
+            .flatten()
+            .any(|r| matches!(runtime_trigger(r), Control::Mouse(_)));
+        if needs_mouse && mouse.is_none() {
+            *mouse = Some(HookThread::start(WH_MOUSE_LL)?);
+        }
+        *SESSIONS.lock().unwrap() = next;
+        if !needs_mouse {
+            *mouse = None;
+        }
+        Ok(())
+    }
+
+    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        let ui = MainWindow::new()?;
+        let mut settings = load_settings().unwrap_or_default();
+        settings.press_delay_ms = settings.press_delay_ms.min(60000);
+        settings.release_delay_ms = settings.release_delay_ms.min(60000);
+        settings.spam_cps = settings.spam_cps.clamp(1, 1000);
+        settings.spam2_cps = settings.spam2_cps.clamp(1, 1000);
+        if !settings.available_shortcut(settings.toggle_key) {
+            settings.toggle_key = (VK_F1..=VK_F12)
+                .rev()
+                .map(|v| v as u16)
+                .find(|&v| settings.available_shortcut(v))
+                .expect("three triggers cannot occupy all twelve function keys");
+        }
+        settings.sync(&ui);
+        ui.set_active(slint::ModelRc::new(slint::VecModel::from(vec![false; 3])));
+        let keys: Vec<slint::SharedString> = COMMON_KEY_VALUES
+            .iter()
+            .map(|&k| key_name(k).into())
+            .collect();
+        let settings = std::rc::Rc::new(std::cell::RefCell::new(settings));
+        let weak = ui.as_weak();
+        ui.on_open_picker(move |slot| {
+            let ui = weak.unwrap();
+            let mut choices = keys.clone();
+            if slot < 6 {
+                choices.extend(MOUSE_BUTTONS.map(|b| slint::SharedString::from(b.label())));
+            }
+            ui.set_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
+            ui.set_error("".into());
+            ui.set_picking(slot);
+        });
+        let weak = ui.as_weak();
+        let edit = settings.clone();
+        ui.on_choose(move |slot, name| {
+            let ui = weak.unwrap();
+            let mut settings = edit.borrow_mut();
+            match settings.choose(slot, &name) {
+                Ok(()) => {
+                    ui.set_picking(-1);
+                    settings.save(&ui);
+                }
+                Err(e) => ui.set_error(e.into()),
+            }
+        });
+        let weak = ui.as_weak();
+        let edit = settings.clone();
+        ui.on_change(move |slot, value| {
+            let mut settings = edit.borrow_mut();
+            match slot {
+                0 => settings.press_delay_ms = value as u64,
+                1 => settings.release_delay_ms = value as u64,
+                2 => settings.spam_cps = value as u32,
+                3 => settings.spam2_cps = value as u32,
+                _ => return,
+            }
+            settings.save(&weak.unwrap());
+        });
+        let weak = ui.as_weak();
+        let mouse = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let listener = mouse.clone();
+        ui.on_toggle(move |slot, start| {
+            let ui = weak.unwrap();
+            ui.set_picking(-1);
+            let result = toggle(&settings.borrow(), &mut listener.borrow_mut(), slot, start);
+            ui.set_error(result.err().unwrap_or_default().into());
+            ui.set_active(slint::ModelRc::new(slint::VecModel::from(
+                current_runtimes()
+                    .iter()
+                    .map(Option::is_some)
+                    .collect::<Vec<_>>(),
+            )));
+        });
+        WINDOW
+            .set(ui.as_weak())
+            .map_err(|_| "Window already created")?;
+        let keyboard = HookThread::start(WH_KEYBOARD_LL)?;
+        let local = unsafe {
+            SetWindowsHookExW(
+                WH_GETMESSAGE,
+                Some(window_message),
+                null_mut(),
+                GetCurrentThreadId(),
+            )
         };
-
-        let _ = ready_sender.send(Ok(()));
-        let result = message_loop(&runtime);
-        runtime.stop.store(true, Ordering::Release);
-        release_output(&runtime);
-
+        if local.is_null() {
+            return Err(io::Error::last_os_error().into());
+        }
+        let result = ui.run();
         unsafe {
-            if let Some(keyboard_hook) = keyboard_hook {
-                UnhookWindowsHookEx(keyboard_hook);
-            }
-            if let Some(mouse_hook) = mouse_hook {
-                UnhookWindowsHookEx(mouse_hook);
-            }
+            UnhookWindowsHookEx(local);
         }
-        runtime.finished.store(true, Ordering::Release);
-        clear_runtime(&runtime);
-        result
+        drop(keyboard);
+        ui.invoke_toggle(ALL, false);
+        Ok(result?)
     }
-
-    fn message_loop(runtime: &Arc<Runtime>) -> Result<(), String> {
-        let mut message: winapi::um::winuser::MSG = unsafe { zeroed() };
-        loop {
-            let result = unsafe { GetMessageW(&mut message, null_mut(), 0, 0) };
-            if result == -1 {
-                return Err(format!(
-                    "message loop error: {}",
-                    io::Error::last_os_error()
-                ));
-            }
-            if result == 0 || runtime.stop.load(Ordering::Acquire) {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    fn install_runtime(runtime: Arc<Runtime>) -> Result<(), String> {
-        let slot = RUNTIME.get_or_init(|| Mutex::new(Vec::new()));
-        let mut current = slot
-            .lock()
-            .map_err(|_| "global runtime state is unavailable".to_owned())?;
-        current.push(runtime);
-        Ok(())
-    }
-
-    fn current_runtimes() -> Vec<Arc<Runtime>> {
-        RUNTIME
-            .get()
-            .and_then(|slot| slot.lock().ok().map(|current| current.clone()))
-            .unwrap_or_default()
-    }
-
-    fn clear_runtime(runtime: &Arc<Runtime>) {
-        if let Some(slot) = RUNTIME.get() {
-            if let Ok(mut current) = slot.lock() {
-                current.retain(|item| !Arc::ptr_eq(item, runtime));
-            }
-        }
-    }
-
     fn runtime_trigger(runtime: &Runtime) -> Control {
         match runtime.config {
             RuntimeConfig::Hold(config) => config.trigger,
@@ -931,49 +579,140 @@ mod app {
         }
     }
 
-    fn request_stop(runtime: &Runtime) {
-        runtime.stop.store(true, Ordering::Release);
-        let thread_id = runtime.hook_thread_id.load(Ordering::Acquire);
-        if thread_id != 0 {
+    struct HookThread {
+        id: u32,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl HookThread {
+        fn start(kind: i32) -> Result<Self, String> {
+            let (tx, rx) = channel();
+            let thread = thread::Builder::new()
+                .name("macro-input".into())
+                .spawn(move || {
+                    let mut message: winapi::um::winuser::MSG = unsafe { zeroed() };
+                    let callback: winapi::um::winuser::HOOKPROC = if kind == WH_KEYBOARD_LL {
+                        Some(keyboard_proc)
+                    } else {
+                        Some(mouse_proc)
+                    };
+                    unsafe {
+                        PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+                        let hook = SetWindowsHookExW(kind, callback, null_mut(), 0);
+                        if hook.is_null() {
+                            let _ = tx.send(Err(format!(
+                                "Input hook failed: {}",
+                                io::Error::last_os_error()
+                            )));
+                            return;
+                        }
+                        if tx.send(Ok(GetCurrentThreadId())).is_ok() {
+                            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {}
+                        }
+                        UnhookWindowsHookEx(hook);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            let id = rx.recv().map_err(|e| e.to_string())??;
+            Ok(Self {
+                id,
+                thread: Some(thread),
+            })
+        }
+    }
+    impl Drop for HookThread {
+        fn drop(&mut self) {
             unsafe {
-                PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
+                PostThreadMessageW(self.id, WM_QUIT, 0, 0);
+            }
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
             }
         }
+    }
+
+    const OWN_INPUT: usize = 0x4D524F43;
+
+    fn toggle_from_keyboard() {
+        if let Some(ui) = WINDOW.get() {
+            let _ = ui.upgrade_in_event_loop(|ui| ui.invoke_toggle_all());
+        }
+    }
+
+    // Handle the shortcut before Slint dispatches it to the focused control.
+    unsafe extern "system" fn window_message(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION && wparam == PM_REMOVE as usize {
+            let msg = unsafe { &mut *(lparam as *mut MSG) };
+            if matches!(
+                msg.message,
+                WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+            ) && unsafe { GetMessageExtraInfo() } as usize != OWN_INPUT
+            {
+                let key = match msg.wParam as i32 {
+                    VK_CONTROL if msg.lParam & (1 << 24) != 0 => VK_RCONTROL,
+                    VK_CONTROL => VK_LCONTROL,
+                    VK_MENU if msg.lParam & (1 << 24) != 0 => VK_RMENU,
+                    VK_MENU => VK_LMENU,
+                    VK_SHIFT if (msg.lParam >> 16) & 255 == 0x36 => VK_RSHIFT,
+                    VK_SHIFT => VK_LSHIFT,
+                    vk => vk,
+                };
+                if key_matches(TOGGLE_KEY.load(Ordering::Acquire), key as u16) {
+                    if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+                        && msg.lParam & (1 << 30) == 0
+                    {
+                        toggle_from_keyboard();
+                    }
+                    msg.message = WM_NULL;
+                }
+            }
+        }
+        unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+    }
+
+    // Only physical shortcut presses are consumed. Ignore auto-repeat until key-up.
+    thread_local! {
+        static PRESSED: std::cell::RefCell<[bool;256]>=const {std::cell::RefCell::new([false;256])};
     }
 
     unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION {
             let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-            let message = wparam as UINT;
-            let is_down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-            let is_up = message == WM_KEYUP || message == WM_SYSKEYUP;
-
-            if (is_down || is_up) && info.flags & LLKHF_INJECTED == 0 {
-                let runtimes = current_runtimes();
-                let mut stop_all = false;
-                for runtime in runtimes {
-                    let key = info.vkCode as u16;
-                    let trigger_matches = match runtime_trigger(&runtime) {
-                        Control::Key(trigger) => key_matches(trigger, key),
-                        Control::Mouse(_) => false,
-                    };
-
-                    if is_down && key == VK_F12 as u16 && !trigger_matches {
-                        request_stop(&runtime);
-                        stop_all = true;
-                        continue;
+            let down = matches!(wparam as UINT, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let up = matches!(wparam as UINT, WM_KEYUP | WM_SYSKEYUP);
+            if info.flags & LLKHF_INJECTED == 0 && (down || up) && info.vkCode < 256 {
+                let key = info.vkCode as u16;
+                let shortcut = key_matches(TOGGLE_KEY.load(Ordering::Acquire), key);
+                if shortcut {
+                    let mut pid = 0;
+                    unsafe {
+                        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
                     }
-
-                    if trigger_matches {
-                        handle_trigger(runtime, is_down);
+                    if pid == std::process::id() {
+                        PRESSED.with_borrow_mut(|pressed| pressed[key as usize] = down);
+                        return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
                     }
                 }
-                if stop_all {
+                let held = PRESSED.with_borrow_mut(|pressed| {
+                    let held = pressed[key as usize];
+                    pressed[key as usize] = down && (held || shortcut);
+                    held
+                });
+                if held || (down && shortcut) {
+                    if down && !held {
+                        toggle_from_keyboard();
+                    }
                     return 1;
+                }
+                for runtime in current_runtimes().into_iter().flatten() {
+                    if let Control::Key(trigger) = runtime_trigger(&runtime)
+                        && key_matches(trigger, key)
+                    {
+                        handle_trigger(runtime, down);
+                    }
                 }
             }
         }
-
         unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
     }
 
@@ -982,7 +721,7 @@ mod app {
             let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
             if info.flags & LLMHF_INJECTED == 0 {
                 if let Some((button, is_down)) = mouse_event(wparam as UINT, info.mouseData) {
-                    for runtime in current_runtimes() {
+                    for runtime in current_runtimes().into_iter().flatten() {
                         if runtime_trigger(&runtime) == Control::Mouse(button) {
                             handle_trigger(runtime, is_down);
                         }
@@ -1133,7 +872,7 @@ mod app {
                         wScan: 0,
                         dwFlags: if down { 0 } else { KEYEVENTF_KEYUP },
                         time: 0,
-                        dwExtraInfo: 0,
+                        dwExtraInfo: OWN_INPUT,
                     };
                 }
             }
@@ -1173,7 +912,9 @@ mod app {
                 .filter(|value| *value <= 0xFF);
         }
 
-        if let Ok(value) = normalized.parse::<u16>() {
+        if normalized.len() > 1
+            && let Ok(value) = normalized.parse::<u16>()
+        {
             return (value <= 0xFF).then_some(value);
         }
 
@@ -1254,7 +995,7 @@ mod app {
             value if (b'0' as i32..=b'9' as i32).contains(&value) => {
                 (value as u8 as char).to_string()
             }
-            _ => "Unknown".to_owned(),
+            _ => format!("0x{vk:02X}"),
         }
     }
 }

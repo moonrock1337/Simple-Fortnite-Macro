@@ -1,85 +1,45 @@
-# Simple Fortnite Macro
+# Moonrock Fortnite Macros
 
-Глобальный макрос для Windows на Rust с простым графическим интерфейсом.
+A Windows desktop app for keyboard and mouse macros. Set up a delayed hold and two independent repeat macros, then control them from the Slint interface or with one global shortcut.
 
-Программа может реагировать на клавиши и кнопки мыши, даже когда её окно неактивно, и отправлять нажатия в другие приложения. В проекте есть основной макрос и два независимых спам-макроса:
+[**Download the latest release**](https://github.com/WaHimp1337/Simple-Fortnite-Macro/releases/latest) • [Release history](https://github.com/WaHimp1337/Simple-Fortnite-Macro/releases)
 
-- основной макрос: после нажатия первой кнопки с заданной задержкой зажимает вторую кнопку и отпускает её после отпускания первой;
-- спам-макрос: нажимает выбранную кнопку с указанной скоростью CPS, пока зажата кнопка активации.
-- второй спам-макрос: работает независимо, со своей кнопкой активации, кнопкой спама и CPS.
+## Install on Windows
 
-## Возможности
+1. Open the latest release and download the **Simple-Fortnite-Macro-v1.1.0.zip** file under **Assets**. The GitHub source archives contain only the project files.
+2. Extract the ZIP and open `rust_macro.exe`. Windows will ask for administrator permission.
+3. Choose your bindings. All three macros start disabled.
 
-- глобальная обработка клавиатуры и мыши;
-- клавиши клавиатуры, ЛКМ, ПКМ, средняя и боковые кнопки мыши;
-- отдельная задержка перед нажатием и отпусканием;
-- настройка скорости спама от 1 до 1000 CPS;
-- работа в фоне, когда окно программы неактивно;
-- аварийная остановка активного макроса клавишей `F12`;
-- автоматическое отпускание удерживаемой кнопки при остановке или закрытии приложения;
-- сохранение настроек между запусками.
+The packaged app runs without Rust or a separate configuration file.
 
-## Установка
+## Set up a macro
 
-1. Скачайте архив из раздела **Releases**.
-2. Распакуйте его в любую папку.
-3. Запустите `rust_macro.exe`.
+Choose a **trigger** to hold and an **output** for the app to send. Both support keyboard keys and left, right, middle or side mouse buttons.
 
-Для запуска готового релиза Rust устанавливать не нужно.
+| Macro | While you hold the trigger | Settings |
+| --- | --- | --- |
+| Delayed hold | Holds the output after the press delay, then releases it after you let go and the release delay expires | Separate press and release delays in milliseconds |
+| Spam 1 | Repeatedly taps the output | 1–1,000 presses per second (CPS) |
+| Spam 2 | Repeats independently with its own bindings | Its own CPS target |
 
-## Использование
+Use **Start** or **Stop** on each card to control one macro. **Start all macros** enables all three. If any macro is enabled, the button changes to **Stop all macros**.
 
-### Основной макрос
+The configurable shortcut (default **F12**) does the same thing with the window focused or in the background. Holding the shortcut down toggles once. Stopping a macro releases its held output.
 
-1. В поле **Trigger button** выберите клавишу или кнопку, которая будет активировать макрос.
-2. В поле **Output button** выберите кнопку, которую программа будет зажимать.
-3. Настройте задержки в разделе **Delays**.
-4. Нажмите **Start**.
-5. Зажмите выбранную кнопку активации.
-6. Для остановки нажмите **Stop** или `F12`.
+## Saved settings
 
-### Спам-макрос
+The app saves bindings, delays, CPS and the global shortcut for your Windows account in `%APPDATA%\Moonrock Fortnite Macros\settings.json`. Restarting restores these preferences and leaves all macros off.
 
-1. Выберите **Spam trigger** — кнопку, при удержании которой будет работать спам.
-2. Выберите **Spam output** — кнопку, которую нужно нажимать.
-3. Укажите скорость в поле **CPS**.
-4. Нажмите **Start spam**.
-5. Для остановки нажмите **Stop spam** или `F12`.
+## Build from source
 
-### Второй спам-макрос
+On Windows with Rust and Cargo installed, run the following command from the project directory.
 
-Настраивается и запускается отдельно в разделе **Spam macro 2**. Укажите собственные **Spam 2 trigger**, **Spam 2 output** и CPS, затем нажмите **Start spam 2**. Остановка доступна кнопкой **Stop spam 2** или общей клавишей `F12`.
-
-## Настройки
-
-Конфигурационный файл создаётся автоматически для текущего пользователя:
-
-```text
-%APPDATA%\Moonrock Fortnite Macros\settings.json
+```powershell
+cargo build --release --locked
 ```
 
-В архив релиза добавлять этот файл не нужно: у каждого пользователя создаётся собственная конфигурация. При запуске все макросы выключены, но сохранённые кнопки, задержки и CPS восстанавливаются.
+Open `target\release\rust_macro.exe` and approve the Windows elevation prompt.
 
-## Сборка из исходников
+## Compatibility
 
-Для сборки нужен Rust с Cargo и Windows:
-
-```text
-cargo build --release
-```
-
-Готовый файл появится здесь:
-
-```text
-target\release\rust_macro.exe
-```
-
-## Важно
-
-Программа использует Windows `SendInput` для отправки событий. Если целевая игра запущена от имени администратора, макрос также нужно запустить с теми же правами.
-
-Некоторые игры и античит-системы могут блокировать синтетический ввод. Используйте программу только там, где макросы разрешены правилами приложения или игры.
-
-## Лицензия
-
-Лицензия для проекта пока не указана.
+The app uses Windows SendInput. Some applications block simulated input. Check the rules of the game or application before using macros.

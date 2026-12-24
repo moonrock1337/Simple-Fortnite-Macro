@@ -1,0 +1,214 @@
+component Label inherits Text {
+    color: #eef0ff;
+    font-size: 15px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Button inherits Rectangle {
+    in property <string> caption;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> dropdown;
+    callback clicked;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: touch.has-hover && enabled ? #dae0ff : primary ? #a599ff : #566597;
+    background: touch.pressed ? #303666 : primary ?
+        @linear-gradient(170deg, #8272ff, #4a3acb) :
+        @linear-gradient(170deg, #283362, #141b3c);
+    opacity: enabled ? 1 : 0.53;
+    Label {
+        x: 8px; width: parent.width - (root.dropdown ? 30px : 16px);
+        text: root.caption;
+        font-size: root.caption.character-count > 7 && self.width < 90px ? 12px : 15px;
+        horizontal-alignment: root.dropdown ? left : center;
+        font-weight: root.dropdown ? 500 : 600;
+    }
+    if dropdown : Image { x: parent.width - 22px; width: 13px; height: 13px; source: @image-url("../assets/arrow.svg"); }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component NumberField inherits Rectangle {
+    in property <int> value;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <bool> enabled;
+    callback change(int);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: input.has-focus ? #b7adff : #566597;
+    background: #171f42;
+    input := TextInput {
+        x: 0px; width: parent.width - 21px; height: parent.height;
+        single-line: true;
+        input-type: number;
+        enabled: root.enabled;
+        color: #fff;
+        font-size: 15px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.value;
+        edited => {
+            if self.text.is-float() && self.text.to-float() >= root.minimum && self.text.to-float() <= root.maximum {
+                root.change(round(self.text.to-float()));
+            }
+        }
+        accepted => { self.text = root.value; }
+        changed has-focus => {
+            if self.has-focus { self.select-all(); } else { self.text = root.value; }
+        }
+    }
+    changed value => { if !input.has-focus { input.text = value; } }
+    for delta[i] in [1, -1] : Rectangle {
+        x: parent.width - 21px; y: i * self.height;
+        width: 21px; height: parent.height / 2;
+        Label { text: i == 0 ? "▲" : "▼"; font-size: 9px; horizontal-alignment: center; color: arrow.has-hover ? white : #afb6e4; }
+        arrow := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.change(clamp(root.value + delta, root.minimum, root.maximum)); }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> trigger;
+    in property <string> output;
+    in property <bool> hold;
+    in property <bool> running;
+    in property <int> rate;
+    in property <int> release-ms;
+    callback select-key(int);
+    callback change(int, int);
+    callback toggle(bool);
+    border-width: 1px; border-radius: 13px;
+    border-color: running ? #75dbce : #3f4a99;
+    background: @linear-gradient(175deg, #111839, #0c112d);
+    Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: 43px;
+        border-radius: 12px;
+        background: @linear-gradient(165deg, #303985, #171f54);
+        Image { x: 15px; width: 24px; height: 24px; source: root.hold ? @image-url("../assets/hold.svg") : @image-url("../assets/bolt.svg"); }
+        Label { x: 49px; text: root.title; font-size: 20px; font-weight: 700; }
+        if root.running : Rectangle { x: parent.width - 27px; width: 10px; height: 10px; border-radius: 5px; background: #72f2cc; }
+    }
+    for label[i] in ["Trigger", "Output"] : Rectangle {
+        x: 14px; y: 54px + i * 37px; width: parent.width - 28px; height: 30px;
+        Image { x: 2px; width: 19px; height: 19px; source: @image-url("../assets/keyboard.svg"); }
+        Label { x: 31px; text: label; }
+        Button {
+            x: 104px; width: parent.width - self.x; dropdown: true;
+            enabled: !root.running;
+            caption: i == 0 ? root.trigger : root.output;
+            clicked => { root.select-key(i); }
+        }
+    }
+    Rectangle { x: 14px; y: 131px; width: parent.width - 28px; height: 1px; background: #293362; }
+    for label[i] in (hold ? ["Press", "Release"] : ["CPS"]) : Rectangle {
+        x: 14px; y: root.hold ? 139px + i * 33px : 155px;
+        width: parent.width - 28px; height: 28px;
+        Image { x: 2px; width: 19px; height: 19px; source: root.hold ? @image-url("../assets/clock.svg") : @image-url("../assets/pulse.svg"); }
+        Label { x: 31px; text: label; }
+        NumberField {
+            x: 104px; width: parent.width - self.x - (root.hold ? 28px : 0px);
+            value: i == 0 ? root.rate : root.release-ms;
+            minimum: root.hold ? 0 : 1;
+            maximum: root.hold ? 60000 : 1000;
+            enabled: !root.running;
+            change(n) => { root.change(i, n); }
+        }
+        if root.hold : Label { x: parent.width - 23px; text: "ms"; }
+    }
+    HorizontalLayout {
+        x: 13px; y: parent.height - 54px; width: parent.width - 26px; height: 38px; spacing: 10px;
+        Button { caption: "▶  Start"; primary: true; enabled: !root.running; clicked => { root.toggle(true); } }
+        Button { caption: "■  Stop"; enabled: root.running; clicked => { root.toggle(false); } }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Moonrock Fortnite Macros";
+    icon: @image-url("../assets/moonrock_smoke.png");
+    default-font-family: "Segoe UI";
+    min-width: 780px; min-height: 456px;
+    preferred-width: 780px; preferred-height: 456px;
+    property <length> top: (self.height - 456px) / 2;
+    property <length> card-width: min(320px, (self.width - 42px) / 3);
+    property <length> margin: (self.width - 3 * card-width - 18px) / 2;
+    background: @linear-gradient(180deg, #090d27, #10173b 28%, #080b20);
+    in property <[string]> keys;
+    in property <[string]> choices;
+    in property <[bool]> active;
+    in property <[int]> numbers;
+    in property <string> error;
+    in-out property <int> picking: -1;
+    callback open-picker(int);
+    callback choose(int,string);
+    callback toggle(int,bool);
+    property <bool> any-running: active[0] || active[1] || active[2];
+    public function toggle-all() {
+        root.toggle(3, !root.any-running);
+    }
+    callback change(int,int);
+    Image { y: root.top; width: 780px; height: 100px; source: @image-url("../assets/sky.svg"); }
+    Label { x: root.width/2 - 168px; y: root.top + 13px; height: 40px; font-size: 30px; font-weight: 800; text: root.title; }
+    Label { x: root.width/2 - 164px; y: root.top + 54px; height: 22px; color: #b6bde4; font-size: 16px; text: "Simple and reliable macros for Fortnite"; }
+    for name[i] in ["Hold", "Spam 1", "Spam 2"] : Card {
+        x: root.margin + (root.card-width + 9px) * i; y: root.top + 94px; width: root.card-width; height: 268px;
+        title: name; hold: i == 0; running: root.active[i];
+        trigger: root.keys[2*i]; output: root.keys[2*i+1];
+        rate: root.numbers[i == 0 ? 0 : i+1]; release-ms: root.numbers[1];
+        select-key(n) => { root.open-picker(2*i+n); }
+        change(n,v) => { root.change(i == 0 ? n : i+1,v); }
+        toggle(on) => { root.toggle(i,on); }
+    }
+    Rectangle {
+        x: root.margin; y: root.top + 375px; width: root.width - 2*root.margin; height: 52px;
+        background: @linear-gradient(175deg, #1d285a, #111839);
+        border-width: 1px; border-color: #374488; border-radius: 10px;
+        HorizontalLayout {
+            width: 365px; height: 34px; spacing: 12px;
+            Label { text: "Hotkey"; width: 54px; }
+            Button {
+                width: 105px; dropdown: true; caption: root.keys[6];
+                clicked => { root.open-picker(6); }
+            }
+            Button {
+                primary: !root.any-running;
+                caption: root.any-running ? "■  Stop all macros" : "▶  Start all macros";
+                clicked => { root.toggle-all(); }
+            }
+        }
+    }
+    if picking >= 0 : Rectangle {
+        background: #03051dcc;
+        TouchArea { clicked => { root.picking = -1; } }
+        Rectangle {
+            width: 706px; height: 398px; background: #101636; border-color: #656cd2; border-width: 1px; border-radius: 14px;
+            Label { x: 18px; y: 9px; height: 34px; font-size: 19px; font-weight: 700;
+                text: ["Hold", "Spam 1", "Spam 2", "All macros"][floor(root.picking / 2)] + "  /  " + ["Trigger","Output","Trigger","Output","Trigger","Output","Toggle hotkey"][root.picking]; }
+            Button { x: 608px; y: 12px; width: 80px; height: 28px; caption: "Close"; clicked => { root.picking = -1; } }
+            for key[j] in root.choices : Button {
+                x: 16px + mod(j, 8) * 85px; y: 50px + floor(j / 8) * 32px;
+                width: 80px; height: 28px; caption: key;
+                primary: key == root.keys[root.picking];
+                clicked => { root.choose(root.picking,key); }
+            }
+            Label { x: 17px; y: 350px; height: 32px; text: "Key name or VK code"; }
+            Rectangle {
+                x: 180px; y: 350px; height: 32px; width: 180px; background: #070b23; border-color: #5963ae; border-width: 1px; border-radius: 6px;
+                custom := TextInput { x: 9px; width: parent.width - 18px; height: parent.height; vertical-alignment: center;
+                    color: white; single-line: true; font-size: 15px; accepted => { root.choose(root.picking,self.text); } }
+            }
+            Button { x: 370px; y: 350px; height: 32px; width: 90px; caption: "Apply"; primary: true; clicked => { root.choose(root.picking,custom.text); } }
+            if root.picking < 6 : Label { x: 480px; y: 350px; height: 32px; text: "LMB / RMB / MMB = mouse"; font-size: 13px; }
+        }
+    }
+    Label { y: root.top + 428px; height: 26px; width: parent.width; horizontal-alignment: center; color: #ffafb9; text: root.error; }
+}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="100" viewBox="0 0 780 100">
+<defs>
+<radialGradient id="glow"><stop stop-color="#808dff"/><stop offset=".28" stop-color="#454cdd" stop-opacity=".65"/><stop offset="1" stop-color="#202686" stop-opacity="0"/></radialGradient>
+<linearGradient id="moon" x2=".8" y2="1"><stop stop-color="#f8ffff"/><stop offset=".45" stop-color="#959bff"/><stop offset="1" stop-color="#525cff"/></linearGradient>
+<linearGradient id="rim"><stop stop-color="#343ccc" stop-opacity="0"/><stop offset=".5" stop-color="#c5ccff"/><stop offset="1" stop-color="#343ccc" stop-opacity="0"/></linearGradient>
+</defs>
+<ellipse cx="93" cy="73" rx="162" ry="50" fill="url(#glow)"/>
+<ellipse cx="684" cy="68" rx="160" ry="52" fill="url(#glow)"/>
+<path d="M-20 100 Q85 44 221 100 M561 100 Q708 33 807 100" fill="#0c1030" stroke="url(#rim)" stroke-width="1.6"/>
+<ellipse cx="181" cy="46" rx="55" ry="48" fill="url(#glow)"/>
+<path d="M185 19 A27 27 0 1 0 207 56 A23 23 0 0 1 185 19" fill="url(#moon)" stroke="#eff4ff" stroke-width="1.6"/>
+</svg>
